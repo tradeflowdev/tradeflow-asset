@@ -27,10 +27,23 @@ dependencies = [
 
     # DB 구조의 변경 이력을 서비스별로 관리합니다.
     "alembic==1.20.1",
+
+    # Trading의 내부 잔고 API를 비동기 HTTP로 조회합니다.
+    "httpx==0.28.1",
+
+    # Identity의 RS256 Access Token을 공개키로 검증합니다. 개인키는 사용하지 않습니다.
+    "PyJWT[crypto]==2.15.1",
 ]
+
+# 서비스 인증과 회원·금액 경계 검증에 사용하는 개발 의존성입니다.
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
 
 # src 아래의 서비스 패키지를 설치 대상으로 찾습니다.
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["tradeflow_asset*"]
 namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

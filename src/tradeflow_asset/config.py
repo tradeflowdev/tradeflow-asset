@@ -2,9 +2,10 @@
 
 from functools import lru_cache
 from os import getenv
+from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -24,6 +25,15 @@ class Settings(BaseSettings):
     # 기본 실행은 모의투자입니다. 실전은 별도 환경 파일이나 컨테이너 설정으로 지정합니다.
     mode: Literal["paper", "live"] = "paper"
     database_url: SecretStr = Field(min_length=1)
+
+    # 실제 거래소 키 대신 실전 Trading의 내부 잔고 조회 API를 사용합니다.
+    trading_base_url: AnyHttpUrl = "http://trading-live:8000"
+    trading_service_token: SecretStr | None = Field(default=None, min_length=1)
+
+    # Identity가 발급한 Access Token은 공개키로만 검증합니다. 파일 공급 전에는 인증을 차단합니다.
+    jwt_public_key_path: Path | None = None
+    jwt_issuer: str = Field(default="tradeflow-identity", min_length=1)
+    jwt_audience: str = Field(default="tradeflow-api", min_length=1)
 
     @model_validator(mode="after")
     def validate_database_mode(self) -> "Settings":
