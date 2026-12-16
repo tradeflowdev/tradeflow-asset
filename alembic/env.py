@@ -2,6 +2,7 @@
 
 from alembic import context
 
+from tradeflow_asset import funding_models  # 배정·예약 테이블도 같은 서비스 metadata에 등록합니다.
 from tradeflow_asset import messaging  # 공통 테이블을 서비스 metadata에 등록합니다.
 
 from tradeflow_asset.database import engine

@@ -123,3 +123,37 @@ class TradingClient:
         if isinstance(source, str) and isinstance(kind, str) and kind in allowed.get((response.status_code, source), set()):
             return TradingBalanceError(source, kind)
         return TradingBalanceError("trading", "unavailable")
+
+    async def get_order_terms(self, user_id: int, market: str) -> "OrderTerms":
+        # 주문 조건도 키 없이 Trading에서 조회하고 요청 대상과 결과를 대조합니다.
+        try:
+            response = await self._http.get(
+                f"/internal/accounts/upbit/{user_id}/order-terms/{market}",
+                headers={"X-Service-Token": self._token.get_secret_value(), "Cache-Control": "no-store"},
+            )
+        except httpx.RequestError:
+            raise TradingBalanceError("trading", "network") from None
+        if response.status_code != 200:
+            raise self._response_error(response)
+        try:
+            result = OrderTerms.model_validate(response.json())
+            if result.user_id != user_id or result.market != market:
+                raise ValueError()
+            return result
+        except ValueError:
+            raise TradingBalanceError("trading", "invalid_response") from None
+
+
+class OrderTerms(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    user_id: int = Field(gt=0, strict=True)
+    credential_id: int = Field(gt=0, strict=True)
+    fetched_at: AwareDatetime
+    market: str = Field(pattern=r"^KRW-[A-Z0-9]{1,20}$")
+    fee_rate: Decimal = Field(ge=0, lt=1, allow_inf_nan=False, max_digits=28, decimal_places=16)
+    min_total: Decimal = Field(gt=0, allow_inf_nan=False)
+    max_total: Decimal = Field(gt=0, allow_inf_nan=False)
+    available: Decimal = Field(ge=0, allow_inf_nan=False)
+    _strings = field_validator("fee_rate", "min_total", "max_total", "available", mode="before")(
+        ExchangeBalance.require_amount_string.__func__
+    )
