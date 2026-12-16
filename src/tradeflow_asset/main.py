@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from tradeflow_asset.balance_routes import router as balance_router
+from tradeflow_asset.funding_routes import router as funding_router
 
 
 # Uvicorn이 불러와 실행할 앱입니다. 제목과 버전은 API 문서에도 표시됩니다.
@@ -13,6 +14,8 @@ app = FastAPI(
 
 # 사용자 인증을 통과한 본인 계좌의 조회 API를 연결합니다.
 app.include_router(balance_router)
+# 내부 자금 변경은 사용자 JWT와 구분한 서비스 권한으로만 제공합니다.
+app.include_router(funding_router)
 
 
 # HTTP 요청을 처리할 수 있는지 확인하는 생존 상태 검사입니다.

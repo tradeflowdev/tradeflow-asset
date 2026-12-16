@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     trading_base_url: AnyHttpUrl = "http://trading-live:8000"
     trading_service_token: SecretStr | None = Field(default=None, min_length=1)
 
+    # Strategy 배정 API와 Trading 예약 API의 쓰기 인증값은 조회용과 분리합니다.
+    funding_strategy_token: SecretStr | None = Field(default=None, min_length=1)
+    funding_trading_token: SecretStr | None = Field(default=None, min_length=1)
+
     # Identity가 발급한 Access Token은 공개키로만 검증합니다. 파일 공급 전에는 인증을 차단합니다.
     jwt_public_key_path: Path | None = None
     jwt_issuer: str = Field(default="tradeflow-identity", min_length=1)

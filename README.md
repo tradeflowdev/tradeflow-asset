@@ -37,3 +37,36 @@ Common 업데이트/롤백은 Common 저장소의 `README.md`에 따라 검증�
 업무 처리에서는 src/tradeflow_asset/messaging.py의 get_messaging_store()를 사용하고 같은 PostgreSQL Connection의 트랜잭션에 업무 변경과 Outbox/Inbox 기록을 함께 넣습니다. 저장소가 임의 commit하지 않습니다. 모드 선택은 메시지 입력이 아니라 프로세스 설정을 따릅니다.
 
 PR CI는 Runner 전용 PostgreSQL의 임시 스키마에서 모의/실전별 upgrade·스키마 일치·중복 upgrade·rollback·downgrade·재적용을 확인합니다. 로컬 검증은 TRADEFLOW_TEST_MIGRATION_DATABASE_URL에 localhost의 postgres 또는 tradeflow_migration_test DB를 명시하고 tests/test_messaging_migrations.py를 실행합니다. 고유 테스트 스키마만 생성/삭제하며 기존 서비스 DB/public은 변경하지 않습니다.
+
+## 실전 KRW 투자금 배정·예약 (TF-18)
+
+배정금에 매수 수수료를 포함합니다(사용자 확정). UI는 후속 작업입니다. 계좌 조회를 현금 원장으로 덮어쓰거나 기존 보유 코인을 신규 전략에 배정하지 않습니다. 전략 활성화/소유권 조정은 신뢰된 Strategy 호출자가 검증해야 하며 이번 내부 API가 실제 전략을 생성하거나 활성화하지 않습니다.
+
+| 내부 POST 경로 | 호출 권한 | 입력 |
+| --- | --- | --- |
+| /internal/funding/allocations | Strategy 배정용 | user_id, allocation_id(UUID), strategy_id(UUID), amount(문자열) |
+| /internal/funding/allocations/{id}/release | Strategy 배정용 | user_id |
+| /internal/funding/reservations | Trading 예약용 | user_id, allocation_id, order_id(UUID), market(KRW-*), budget(문자열) |
+| /internal/funding/reservations/{id}/seal | Trading 예약용 | user_id |
+| /internal/funding/reservations/{id}/release | Trading 예약용 | user_id |
+
+모두 X-Service-Token을 요구하며 사용자 JWT·기존 Asset→Trading 조회 토큰은 쓰기 권한이 없습니다. live 모드에서만 제공하고 Swagger 비노출·응답 no-store·입력 오류 원문 비노출을 사용합니다. 성공200, 인증401, 잘못된 입력422, 업무 충돌409, 설정/거래소/DB 장애503입니다.
+
+### 처리와 구현 선택
+
+- 서비스 소유 funding_accounts / fund_allocations / fund_reservations를 Alembic0003으로 생성합니다. 기존 모의 원화 계좌·입출금·Outbox/Inbox를 변경하지 않습니다.
+- 같은 계좌 행 잠금 안에서 새 Trading 조회를 수행하고 배정 합계가 거래소 가용 KRW를 넘지 않게 합니다. 네트워크 대기는 FastAPI 작업 스레드에 격리하며 기존 HTTP 타임아웃을 유지합니다.
+- 최소 배정금10000원은 SRS FR-017 기준입니다. 한 전략에 활성 배정 하나만 허용하고 재활성화는 새 배정 ID를 사용해 과거 해제 재시도가 새 배정을 건드리지 않게 합니다. 동일 요청 ID/본문은 기존 상태를 반환하며 다른 본문은 충돌입니다.
+- 예약 예산은 배정금에서 미해제 예약을 뺀 범위로 제한합니다. Trading의 GET /v1/orders/chance 결과에서 실제 계정 수수료율과 최소·최대 주문금액을 가져옵니다. 고정 수수료율을 기본값으로 넣지 않습니다.
+- 주문금은 budget/(1+fee_rate)를 1원 단위 내림, 수수료 예약금은 소수8자리 올림합니다. 이는 에이전트 구현 선택이며 항상 주문금+수수료예약금 <= budget입니다. 예시 수수료율0.0005·예산10000원에서는 주문금9995원·수수료예약4.9975원입니다. 예시 요율은 운영 기본값이 아닙니다.
+- 회원/연결/잠금 이후 조회 시각을 대조합니다. 연결 변경·잔고 감소·잘못된 응답은 차단합니다. 키 교체 후 자동 연결 재배정은 하지 않으며 정합성 복구 기능에서 별도 처리합니다.
+
+### 해제와 실행 경계
+
+배정 상태는 held/released, 예약은 reserved/sealed/released입니다. 미해제 예약이 있으면 배정을 해제하지 않습니다. reserved만 일반 해제할 수 있고 sealed는 시간 경과나 일반 해제로 풀지 않습니다. 실패/응답 유실 뒤에는 같은 요청 ID로 기존 상태를 대조하며 새 주문 ID로 우회하지 않습니다. 이력은 삭제하지 않습니다.
+
+seal은 향후 외부 실행 전에 자금 재사용을 금지하는 영속 경계입니다. 실제 Upbit 실행 권한·멀티 replica fencing·정확히 한 번 실행을 보장하지 않습니다. 외부 실행기는 별도의 주문 상태/identifier/실행 권한 및 재검증이 필요하며 이번에는 실제 주문을 전송하지 않습니다.
+
+정산 전에는 배정 합계와 최신 가용 잔고를 보수적으로 비교하므로 거래소 잠금·외부 출금·미정산 체결로 가용 금액이 줄면 신규 예약이 차단될 수 있습니다. 이를 자동 차액 보충/예약 해제로 해결하지 않습니다. 매도 수량 예약·체결 정산·sealed 복구·Strategy 활성화·SQS Worker는 후속 기능이며 이 API만으로 주문 실행을 시작하지 않습니다.
+
+검증은 tests/test_funding.py의 실제 PostgreSQL 임시 스키마와 tests/test_funding_routes.py의 서비스 권한 경계를 사용합니다. 금액/키/원본 응답을 로그에 남기지 않습니다.
